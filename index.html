@@ -4268,6 +4268,10 @@ const COMPANIES = {
     return `${y}-${m}-${day}`;
   }
 
+  function isFutureDate(isoDate) {
+    return /^\d{4}-\d{2}-\d{2}$/.test(isoDate || '') && isoDate > todayIso();
+  }
+
   function formatReportDate(isoDate, format) {
     const [y, m, d] = (isoDate || todayIso()).split('-');
     return format === 'dd/mm/yyyy' ? `${d}/${m}/${y}` : `${d}-${m}-${y}`;
@@ -4967,6 +4971,21 @@ const COMPANIES = {
     const banner = $('holidayBanner');
     const hsPanel = $('holidaySupportPanel');
     if (!banner) return;
+    if (isFutureDate(currentDate)) {
+      $('holidayBannerIcon').textContent = '🔒';
+      $('holidayBannerText').textContent = prefs.lang === 'bn'
+        ? `ভবিষ্যৎ তারিখ (${currentDate})`
+        : `Future Date (${currentDate})`;
+      const lockBadge = $('holidayLockBadge');
+      if (lockBadge) lockBadge.textContent = prefs.lang === 'bn' ? '🔒 ইনপুট বন্ধ' : '🔒 Locked (Future)';
+      $('holidayBannerSub').textContent = prefs.lang === 'bn'
+        ? `ভবিষ্যৎ তারিখে হাজিরা এন্ট্রি করা যাবে না (আজ: ${todayIso()})।`
+        : `Attendance input is not allowed for future dates (Today: ${todayIso()}).`;
+      banner.className = 'holiday-banner show kind-govt';
+      if (hsPanel) hsPanel.classList.remove('show');
+      setToolbarHolidayLock(true);
+      return;
+    }
     const info = getDateHolidayInfo(currentCompany, currentDate);
     if (!info.isHoliday) {
       banner.className = 'holiday-banner';
@@ -5073,6 +5092,10 @@ const COMPANIES = {
 
   async function addHolidaySpecialSupport(e) {
     e.preventDefault();
+    if (isFutureDate(currentDate)) {
+      showToast(prefs.lang === 'bn' ? 'ভবিষ্যৎ তারিখে ডিউটি যোগ করা যাবে না।' : 'Cannot add duty for a future date.');
+      return;
+    }
     const empId = $('hsEmpSelect').value;
     if (!empId) return;
     const status = $('hsStatusSelect').value || 'support';
@@ -5444,13 +5467,14 @@ const COMPANIES = {
   function ensureDayRecord() {
     const companyRecs = state.records[currentCompany];
     const dayKey = `${currentCompany}|${currentDate}`;
+    const isFut = isFutureDate(currentDate);
     const isHol = getDateHolidayInfo(currentCompany, currentDate).isHoliday;
-    const defaultIn = isHol ? '' : (getCompanyConfig().defaultInTime || '10.00 AM');
+    const defaultIn = (isHol || isFut) ? '' : (getCompanyConfig().defaultInTime || '10.00 AM');
     const defaultOut = getCompanyConfig().defaultOutTime;
 
     if (!companyRecs[currentDate]) {
-      if (isHol) {
-        // On holidays, NEVER auto-seed previous day's data — keep empty unless Special Support is explicitly added!
+      if (isHol || isFut) {
+        // Never auto-seed holidays or future dates!
         companyRecs[currentDate] = {};
       } else {
         const seeded = buildSmartSeedForDate(currentCompany, currentDate);
@@ -5462,7 +5486,7 @@ const COMPANIES = {
         }
       }
       dayAutoFilledSet.add(dayKey);
-    } else if (!isHol && !dayAutoFilledSet.has(dayKey)) {
+    } else if (!isHol && !isFut && !dayAutoFilledSet.has(dayKey)) {
       // Partial day (e.g. a few rows were updated by WhatsApp/manual entry): fill ONLY un-updated blank rows from last previous active date!
       const searchDates = Object.keys(companyRecs)
         .filter((d) => d < currentDate && !getDateHolidayInfo(currentCompany, d).isHoliday && dayHasRealAttendanceData(currentCompany, d))
@@ -5510,8 +5534,9 @@ const COMPANIES = {
     const banner = $('carriedBanner');
     if (!banner) return;
     const isHol = getDateHolidayInfo(currentCompany, currentDate).isHoliday;
+    const isFut = isFutureDate(currentDate);
     const info = carriedInfoByDay.get(`${currentCompany}|${currentDate}`);
-    if (isHol || !info || info.dismissed || !info.sourceDate || !info.count) {
+    if (isHol || isFut || !info || info.dismissed || !info.sourceDate || !info.count) {
       banner.className = 'holiday-banner';
       return;
     }
@@ -5772,15 +5797,18 @@ const COMPANIES = {
 
       visibleCount++;
       const detailMeta = getDetailMeta(rec.status);
-      const isSpecialHolidayDuty = isHol && !!rec.status;
-      const isLockedRow = isHol && !isSpecialHolidayDuty;
+      const isFut = isFutureDate(currentDate);
+      const isSpecialHolidayDuty = !isFut && isHol && !!rec.status;
+      const isLockedRow = isFut || (isHol && !isSpecialHolidayDuty);
       const rowClasses = [];
       if (isLockedRow) rowClasses.push('row-holiday-locked');
       else if (isSpecialHolidayDuty) rowClasses.push('row-holiday-special');
       else if (!rec.status) rowClasses.push('row-unmarked');
-      const chipHtml = isLockedRow
-        ? `<span class="holiday-row-chip locked">🔒 ${prefs.lang === 'bn' ? 'ছুটি' : 'Holiday'}</span>`
-        : (isSpecialHolidayDuty ? `<span class="holiday-row-chip special">🛠 ${prefs.lang === 'bn' ? 'স্পেশাল সাপোর্ট' : 'Special Support'}</span>` : '');
+      const chipHtml = isFut
+        ? `<span class="holiday-row-chip locked">🔒 ${prefs.lang === 'bn' ? 'ভবিষ্যৎ' : 'Future'}</span>`
+        : (isLockedRow
+          ? `<span class="holiday-row-chip locked">🔒 ${prefs.lang === 'bn' ? 'ছুটি' : 'Holiday'}</span>`
+          : (isSpecialHolidayDuty ? `<span class="holiday-row-chip special">🛠 ${prefs.lang === 'bn' ? 'স্পেশাল সাপোর্ট' : 'Special Support'}</span>` : ''));
 
       htmlParts.push(`
         <tr data-emp-id="${escapeHtml(emp.id)}" class="${rowClasses.join(' ')}" ${isLockedRow ? 'data-hol-locked="1"' : ''}>
@@ -5861,7 +5889,9 @@ const COMPANIES = {
   }
 
   function renderAll() {
-    $('reportDate').value = currentDate;
+    const rDate = $('reportDate');
+    rDate.max = todayIso();
+    rDate.value = currentDate;
     ensureDayRecord();
     renderCompanyHeaderAndPresets();
     renderHolidayBar();
@@ -5873,6 +5903,10 @@ const COMPANIES = {
 
   // ---------- Row Interaction ----------
   function handleStatusClick(empId, clickedStatus, tr) {
+    if (isFutureDate(currentDate)) {
+      showToast(prefs.lang === 'bn' ? 'ভবিষ্যৎ তারিখে হাজিরা ইনপুট দেওয়া যাবে না।' : 'Cannot enter attendance for a future date.');
+      return;
+    }
     const rec = getEmployeeRecord(empId);
     if (getDateHolidayInfo(currentCompany, currentDate).isHoliday && !rec.status) {
       showToast(prefs.lang === 'bn'
@@ -5938,6 +5972,10 @@ const COMPANIES = {
 
   // ---------- Bulk Actions ----------
   function copyPreviousDay() {
+    if (isFutureDate(currentDate)) {
+      showToast(prefs.lang === 'bn' ? 'ভবিষ্যৎ তারিখে কপি করা যাবে না।' : 'Cannot copy attendance to a future date.');
+      return;
+    }
     if (getDateHolidayInfo(currentCompany, currentDate).isHoliday) {
       showToast(prefs.lang === 'bn'
         ? 'ছুটির দিনে কপি করা যাবে না — স্পেশাল সাপোর্ট প্যানেল ব্যবহার করুন।'
@@ -5978,6 +6016,10 @@ const COMPANIES = {
   }
 
   function markUnmarkedPresent() {
+    if (isFutureDate(currentDate)) {
+      showToast(prefs.lang === 'bn' ? 'ভবিষ্যৎ তারিখে হাজিরা ইনপুট দেওয়া যাবে না।' : 'Cannot mark attendance for a future date.');
+      return;
+    }
     const holInfo = getDateHolidayInfo(currentCompany, currentDate);
     if (holInfo.isHoliday) {
       showToast(prefs.lang === 'bn'
@@ -6008,6 +6050,10 @@ const COMPANIES = {
   }
 
   function setAllOutTime() {
+    if (isFutureDate(currentDate)) {
+      showToast(prefs.lang === 'bn' ? 'ভবিষ্যৎ তারিখে আউট টাইম দেওয়া যাবে না।' : 'Cannot edit Out Time for a future date.');
+      return;
+    }
     if (getDateHolidayInfo(currentCompany, currentDate).isHoliday) {
       showToast(prefs.lang === 'bn'
         ? 'ছুটির দিনে সবার আউট টাইম পরিবর্তন করা যাবে না।'
@@ -6018,6 +6064,10 @@ const COMPANIES = {
   }
 
   function clearCurrentDay() {
+    if (isFutureDate(currentDate)) {
+      showToast(prefs.lang === 'bn' ? 'ভবিষ্যৎ তারিখে কোনো ইনপুট নেই।' : 'No input allowed on a future date.');
+      return;
+    }
     if (getDateHolidayInfo(currentCompany, currentDate).isHoliday) {
       showToast(prefs.lang === 'bn'
         ? 'ছুটির দিনে স্পেশাল সাপোর্ট তালিকা থেকে আলাদাভাবে বাদ দিন।'
@@ -9429,12 +9479,12 @@ const COMPANIES = {
     });
 
     if (!preserveSelection) {
-      // On holidays, uncheck rows by default so regular attendance isn't accidentally added!
+      // On holidays or future dates, uncheck rows by default so invalid attendance isn't accidentally added!
       waSelectedKeys = new Set(
-        waAggregatedRows.filter((r) => r.empId && r.action !== 'skip' && !r.isHoliday).map((r) => r.key)
+        waAggregatedRows.filter((r) => r.empId && r.action !== 'skip' && !r.isHoliday && !isFutureDate(r.date)).map((r) => r.key)
       );
     } else {
-      const validKeys = new Set(waAggregatedRows.filter((r) => r.empId && r.action !== 'skip').map((r) => r.key));
+      const validKeys = new Set(waAggregatedRows.filter((r) => r.empId && r.action !== 'skip' && !isFutureDate(r.date)).map((r) => r.key));
       waSelectedKeys = new Set(Array.from(waSelectedKeys).filter((k) => validKeys.has(k)));
     }
 
@@ -9585,7 +9635,7 @@ const COMPANIES = {
   }
 
   async function waApplySelectedRows() {
-    const toApply = waAggregatedRows.filter((r) => r.empId && r.action !== 'skip' && r.patch && waSelectedKeys.has(r.key));
+    const toApply = waAggregatedRows.filter((r) => r.empId && r.action !== 'skip' && !isFutureDate(r.date) && r.patch && waSelectedKeys.has(r.key));
     if (!toApply.length) {
       showToast(t('wa.nothingSelected'));
       return;
@@ -10187,10 +10237,10 @@ const COMPANIES = {
 
     if (!preserveSelection) {
       pdfSelectedKeys = new Set(
-        pdfFilteredRows.filter((r) => r.action !== 'skip' && !r.isHoliday).map((r) => r.key)
+        pdfFilteredRows.filter((r) => r.action !== 'skip' && !r.isHoliday && !isFutureDate(r.date)).map((r) => r.key)
       );
     } else {
-      const valid = new Set(pdfFilteredRows.filter((r) => r.action !== 'skip').map((r) => r.key));
+      const valid = new Set(pdfFilteredRows.filter((r) => r.action !== 'skip' && !isFutureDate(r.date)).map((r) => r.key));
       pdfSelectedKeys = new Set(Array.from(pdfSelectedKeys).filter((k) => valid.has(k)));
     }
     pdfRenderPreview();
@@ -10266,7 +10316,7 @@ const COMPANIES = {
   }
 
   async function pdfApplySelectedRows() {
-    const toApply = pdfFilteredRows.filter((r) => r.action !== 'skip' && r.patch && pdfSelectedKeys.has(r.key));
+    const toApply = pdfFilteredRows.filter((r) => r.action !== 'skip' && !isFutureDate(r.date) && r.patch && pdfSelectedKeys.has(r.key));
     if (!toApply.length) return;
     const btn = $('btnPdfApply');
     btn.disabled = true;
@@ -10466,6 +10516,7 @@ const COMPANIES = {
     let complete = 0, partial = 0, missing = 0, holidays = 0;
 
     for (const d of dates) {
+      if (isFutureDate(d)) continue;
       const [y, m, day] = d.split('-').map(Number);
       const dowName = dowNames[new Date(y, m - 1, day).getDay()];
       for (const co of companies) {
@@ -10756,8 +10807,18 @@ const COMPANIES = {
     });
 
     // Date controls
+    $('reportDate').max = todayIso();
     $('reportDate').addEventListener('change', (e) => {
       if (!e.target.value) return;
+      if (isFutureDate(e.target.value)) {
+        showToast(prefs.lang === 'bn'
+          ? `ভবিষ্যৎ তারিখ (${e.target.value}) নির্বাচন করা যাবে না — আজকের তারিখে ফিরে আনা হয়েছে।`
+          : `Future date (${e.target.value}) is locked — attendance input is not allowed.`);
+        e.target.value = todayIso();
+        currentDate = todayIso();
+        renderAll();
+        return;
+      }
       currentDate = e.target.value;
       renderAll();
     });
