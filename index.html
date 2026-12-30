@@ -2581,6 +2581,18 @@ table.att-table {
       <button type="button" class="btn btn-subtle" id="btnBannerHolidays">&#9881; Holidays</button>
     </section>
 
+    <!-- Auto Carry-Forward Banner (shown when un-updated rows were pre-filled from last active previous date) -->
+    <section class="holiday-banner" id="carriedBanner" role="status" aria-live="polite" style="border-color:var(--s-bd);background:var(--s-bg);color:var(--s-fg);margin-top:8px;">
+      <div class="holiday-banner-main">
+        <span aria-hidden="true">&#128203;</span>
+        <span id="carriedBannerText"></span>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button type="button" class="btn btn-primary btn-subtle" id="btnSaveCarriedDay">&#128190; Save All to Cloud</button>
+        <button type="button" class="btn btn-subtle" id="btnDismissCarriedBanner" title="Hide notice">&times;</button>
+      </div>
+    </section>
+
     <!-- Holiday Special Support Team (Optional duty entries on holidays only) -->
     <section class="holiday-support-panel" id="holidaySupportPanel" aria-label="Holiday Special Support Team">
       <div class="holiday-support-head">
@@ -5106,63 +5118,196 @@ const COMPANIES = {
     return map;
   }
 
-  function getPreviousSavedDate(company, beforeDate) {
-    const dates = Object.keys(state.records[company] || {})
-      .filter((d) => d < beforeDate)
-      .sort();
-    return dates.length ? dates[dates.length - 1] : null;
+  const carriedInfoByDay = new Map(); // "co|date" -> { sourceDate, count, dismissed }
+  const dayAutoFilledSet = new Set(); // "co|date" already filled once (so manual pill clears/Clear Day stick)
+
+  function dayHasRealAttendanceData(company, dateStr) {
+    const map = state.records[company]?.[dateStr];
+    if (!map) return false;
+    for (const empId of Object.keys(map)) {
+      const r = map[empId];
+      if (r && (r.status || r.detail)) return true;
+    }
+    return false;
   }
 
-  // Build smart initial entries for a new date: keeps permanent Support/WFH sites & remarks pre-filled.
+  function getPreviousSavedDate(company, beforeDate, skipHolidays = true) {
+    const allDates = Object.keys(state.records[company] || {})
+      .filter((d) => d < beforeDate && dayHasRealAttendanceData(company, d))
+      .sort()
+      .reverse();
+    if (!allDates.length) return null;
+    if (skipHolidays) {
+      const nonHol = allDates.find((d) => !getDateHolidayInfo(company, d).isHoliday);
+      if (nonHol) return nonHol;
+    }
+    return allDates[0];
+  }
+
+  // Find the most recent previous non-holiday date that actually has data for a specific employee
+  function findLatestPrevRecordForEmployee(company, beforeDate, empId, sortedNonHolDates) {
+    const recs = state.records[company] || {};
+    for (const d of sortedNonHolDates) {
+      if (d >= beforeDate) continue;
+      const r = recs[d]?.[empId];
+      if (r && (r.status || r.remarks)) {
+        return { date: d, rec: r };
+      }
+    }
+    return null;
+  }
+
+  // Build smart initial entries for a new working date: carry forward ALL statuses/details/outTime/remarks
+  // from the last previous date that actually has data (skipping holidays & empty days).
   function buildSmartSeedForDate(company, dateStr) {
     const cfg = COMPANIES[company];
-    const prevDate = getPreviousSavedDate(company, dateStr);
-    const prevMap = prevDate ? state.records[company][prevDate] : null;
+    const defaultIn = cfg.defaultInTime || '10.00 AM';
+    const allNonHolDates = Object.keys(state.records[company] || {})
+      .filter((d) => d < dateStr && !getDateHolidayInfo(company, d).isHoliday && dayHasRealAttendanceData(company, d))
+      .sort()
+      .reverse();
+    // Fallback to any date with data only if no non-holiday working date exists
+    const searchDates = allNonHolDates.length
+      ? allNonHolDates
+      : Object.keys(state.records[company] || {})
+          .filter((d) => d < dateStr && dayHasRealAttendanceData(company, d))
+          .sort()
+          .reverse();
+
     const result = {};
+    let latestSource = '';
+    let carriedCount = 0;
 
     for (const emp of state.rosters[company]) {
-      const prev = prevMap?.[emp.id];
-      if (prev) {
-        const carryStatus = prev.status === 'support' || prev.status === 'wfh' ? prev.status : '';
-        const carryRemarks = /resigned|part\s*time/i.test(prev.remarks || '') ? prev.remarks : '';
+      const hit = findLatestPrevRecordForEmployee(company, dateStr, emp.id, searchDates);
+      if (hit) {
+        const prev = hit.rec;
+        if (!latestSource || hit.date > latestSource) latestSource = hit.date;
+        if (prev.status || prev.remarks) carriedCount++;
         result[emp.id] = {
-          status: carryStatus,
-          detail: carryStatus ? (prev.detail || '') : '',
-          inTime: cfg.defaultInTime || '10.00 AM',
+          status: prev.status || '',
+          detail: prev.detail || '',
+          inTime: defaultIn,
           outTime: prev.outTime || cfg.defaultOutTime,
-          remarks: carryRemarks
+          remarks: prev.remarks || ''
         };
       } else {
-        const carryStatus = emp.defaultStatus === 'support' || emp.defaultStatus === 'wfh' ? emp.defaultStatus : '';
+        const carryStatus = emp.defaultStatus || '';
         result[emp.id] = {
           status: carryStatus,
           detail: carryStatus ? (emp.defaultDetail || '') : '',
-          inTime: cfg.defaultInTime || '10.00 AM',
+          inTime: defaultIn,
           outTime: cfg.defaultOutTime,
           remarks: emp.defaultRemarks || ''
         };
       }
     }
+    result.__carriedMeta = { sourceDate: latestSource, count: carriedCount };
     return result;
   }
 
   function ensureDayRecord() {
     const companyRecs = state.records[currentCompany];
+    const dayKey = `${currentCompany}|${currentDate}`;
     const isHol = getDateHolidayInfo(currentCompany, currentDate).isHoliday;
-    if (!companyRecs[currentDate]) {
-      // On holidays, NEVER auto-seed previous day's support staff — leave empty unless Special Support is explicitly added!
-      companyRecs[currentDate] = isHol ? {} : buildSmartSeedForDate(currentCompany, currentDate);
-    }
-    // Ensure newly added employees also have a record object
-    const dayMap = companyRecs[currentDate];
     const defaultIn = isHol ? '' : (getCompanyConfig().defaultInTime || '10.00 AM');
     const defaultOut = getCompanyConfig().defaultOutTime;
+
+    if (!companyRecs[currentDate]) {
+      if (isHol) {
+        // On holidays, NEVER auto-seed previous day's data — keep empty unless Special Support is explicitly added!
+        companyRecs[currentDate] = {};
+      } else {
+        const seeded = buildSmartSeedForDate(currentCompany, currentDate);
+        const meta = seeded.__carriedMeta;
+        delete seeded.__carriedMeta;
+        companyRecs[currentDate] = seeded;
+        if (meta?.sourceDate && meta.count > 0) {
+          carriedInfoByDay.set(dayKey, { sourceDate: meta.sourceDate, count: meta.count, dismissed: false });
+        }
+      }
+      dayAutoFilledSet.add(dayKey);
+    } else if (!isHol && !dayAutoFilledSet.has(dayKey)) {
+      // Partial day (e.g. a few rows were updated by WhatsApp/manual entry): fill ONLY un-updated blank rows from last previous active date!
+      const searchDates = Object.keys(companyRecs)
+        .filter((d) => d < currentDate && !getDateHolidayInfo(currentCompany, d).isHoliday && dayHasRealAttendanceData(currentCompany, d))
+        .sort()
+        .reverse();
+      const dayMap = companyRecs[currentDate];
+      let filledCount = 0;
+      let latestSource = '';
+      if (searchDates.length) {
+        for (const emp of getRoster()) {
+          const cur = dayMap[emp.id];
+          const isUnupdated = !cur || (!cur.status && !cur.detail && !cur.remarks);
+          if (!isUnupdated) continue;
+          const hit = findLatestPrevRecordForEmployee(currentCompany, currentDate, emp.id, searchDates);
+          if (hit && (hit.rec.status || hit.rec.remarks)) {
+            dayMap[emp.id] = {
+              status: hit.rec.status || '',
+              detail: hit.rec.detail || '',
+              inTime: cur?.inTime || defaultIn,
+              outTime: cur?.outTime || hit.rec.outTime || defaultOut,
+              remarks: hit.rec.remarks || ''
+            };
+            if (!latestSource || hit.date > latestSource) latestSource = hit.date;
+            filledCount++;
+          }
+        }
+      }
+      if (filledCount > 0) {
+        carriedInfoByDay.set(dayKey, { sourceDate: latestSource, count: filledCount, dismissed: false });
+      }
+      dayAutoFilledSet.add(dayKey);
+    }
+
+    // Ensure every roster employee has a record object
+    const dayMap = companyRecs[currentDate];
     for (const emp of getRoster()) {
       if (!dayMap[emp.id]) {
         dayMap[emp.id] = { status: '', detail: '', inTime: defaultIn, outTime: defaultOut, remarks: '' };
       }
     }
     return dayMap;
+  }
+
+  function renderCarriedBanner() {
+    const banner = $('carriedBanner');
+    if (!banner) return;
+    const isHol = getDateHolidayInfo(currentCompany, currentDate).isHoliday;
+    const info = carriedInfoByDay.get(`${currentCompany}|${currentDate}`);
+    if (isHol || !info || info.dismissed || !info.sourceDate || !info.count) {
+      banner.className = 'holiday-banner';
+      return;
+    }
+    $('carriedBannerText').textContent = prefs.lang === 'bn'
+      ? `আপডেট না করা ${info.count}টি এন্ট্রি শেষ সক্রিয় তারিখ (${info.sourceDate}) থেকে নেওয়া হয়েছে। যেকোনো ঘর এডিট করুন অথবা সব একসাথে ক্লাউডে সেভ করুন।`
+      : `Auto-filled ${info.count} un-updated row(s) from last active date (${info.sourceDate}). Edit any row or save all to cloud.`;
+    const saveBtn = $('btnSaveCarriedDay');
+    if (saveBtn) saveBtn.textContent = prefs.lang === 'bn' ? '💾 সব ক্লাউডে সেভ করুন' : '💾 Save All to Cloud';
+    banner.className = 'holiday-banner show';
+  }
+
+  async function saveCarriedDayToCloud() {
+    const dayKey = `${currentCompany}|${currentDate}`;
+    const dayMap = ensureDayRecord();
+    const batch = getRoster().map((e) => ({ empId: e.id, rec: dayMap[e.id] }));
+    if (!batch.length) return;
+    const btn = $('btnSaveCarriedDay');
+    if (btn) btn.disabled = true;
+    try {
+      for (let i = 0; i < batch.length; i += 100) {
+        await upsertAttendanceRows(currentCompany, currentDate, batch.slice(i, i + 100));
+      }
+      carriedInfoByDay.delete(dayKey);
+      renderCarriedBanner();
+      renderSavedDatesDropdown();
+      showToast(prefs.lang === 'bn'
+        ? `${currentDate} তারিখের ${batch.length}টি এন্ট্রি ক্লাউডে সেভ হয়েছে`
+        : `Saved all ${batch.length} entries for ${currentDate} to cloud`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   function getEmployeeRecord(empId) {
@@ -5467,6 +5612,7 @@ const COMPANIES = {
     renderCompanyHeaderAndPresets();
     renderHolidayBar();
     renderHolidayBanner();
+    renderCarriedBanner();
     renderTable();
   }
 
@@ -5624,11 +5770,15 @@ const COMPANIES = {
     }
     if (!confirm(t('prompts.confirmClearDay', { co: currentCompany, date: currentDate }))) return;
     const defaultOut = getCompanyConfig().defaultOutTime;
+    const dayKey = `${currentCompany}|${currentDate}`;
+    dayAutoFilledSet.add(dayKey);
+    carriedInfoByDay.delete(dayKey);
     const dayMap = ensureDayRecord();
     for (const emp of getRoster()) {
       dayMap[emp.id] = { status: '', detail: '', inTime: '', outTime: defaultOut, remarks: '' };
     }
     deleteDayInDb(currentCompany, currentDate).catch((err) => showToast('Delete error: ' + err.message));
+    renderCarriedBanner();
     renderTable();
     showToast(t('toasts.clearedDay'));
   }
@@ -9844,6 +9994,15 @@ const COMPANIES = {
     $('holidayListContainer').addEventListener('click', (e) => {
       const del = e.target.closest('button[data-del-holiday]');
       if (del) deleteHolidayById(del.dataset.delHoliday);
+    });
+
+    // Auto-carried previous-date banner buttons
+    $('btnSaveCarriedDay').addEventListener('click', saveCarriedDayToCloud);
+    $('btnDismissCarriedBanner').addEventListener('click', () => {
+      const k = `${currentCompany}|${currentDate}`;
+      const info = carriedInfoByDay.get(k);
+      if (info) info.dismissed = true;
+      renderCarriedBanner();
     });
 
     // Holiday Special Support Team wiring
