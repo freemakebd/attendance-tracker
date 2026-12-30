@@ -2460,6 +2460,142 @@ table.att-table {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* ---------- Monthly 1-Sheet Master Attendance Matrix ---------- */
+.an-master-wrap {
+  max-height: 540px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.an-master-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 11px;
+  min-width: max-content;
+  width: 100%;
+}
+.an-master-table th,
+.an-master-table td {
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  padding: 4px 3px;
+  text-align: center;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.an-master-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--surface-alt);
+  color: var(--text);
+  font-weight: 700;
+  font-size: 10px;
+}
+.an-master-table thead th.hol-col {
+  background: var(--a-bg);
+  color: var(--a-fg);
+}
+.an-master-table thead th.tot-col {
+  background: var(--section-row-bg);
+  color: var(--section-row-fg);
+}
+.an-master-table .sticky-sl {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  width: 34px;
+  min-width: 34px;
+  max-width: 34px;
+  background: var(--surface);
+}
+.an-master-table .sticky-name {
+  position: sticky;
+  left: 34px;
+  z-index: 3;
+  width: 165px;
+  min-width: 165px;
+  max-width: 165px;
+  text-align: left;
+  padding: 4px 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--surface);
+  font-weight: 600;
+}
+.an-master-table .sticky-desig {
+  position: sticky;
+  left: 199px;
+  z-index: 3;
+  width: 135px;
+  min-width: 135px;
+  max-width: 135px;
+  text-align: left;
+  padding: 4px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 10px;
+  border-right: 2px solid var(--border-strong);
+}
+.an-master-table thead th.sticky-sl,
+.an-master-table thead th.sticky-name,
+.an-master-table thead th.sticky-desig {
+  z-index: 6;
+  background: var(--surface-alt);
+}
+.an-master-table tr.master-sec td {
+  background: var(--section-row-bg);
+  color: var(--section-row-fg);
+  font-weight: 700;
+  font-size: 10.5px;
+  text-align: left;
+  padding: 4px 8px;
+}
+.an-master-table td.mc-day {
+  min-width: 28px;
+  font-size: 9.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.an-master-table td.mc-day:hover {
+  outline: 1.5px solid var(--primary);
+  outline-offset: -1px;
+}
+.an-master-table td.mc-p { background: var(--p-bg); color: var(--p-fg); }
+.an-master-table td.mc-l { background: var(--l-bg); color: var(--l-fg); }
+.an-master-table td.mc-sp { background: var(--s-bg); color: var(--s-fg); }
+.an-master-table td.mc-w { background: var(--w-bg); color: var(--w-fg); }
+.an-master-table td.mc-a { background: var(--a-bg); color: var(--a-fg); }
+.an-master-table td.mc-cl { background: var(--c-bg); color: var(--c-fg); }
+.an-master-table td.mc-sl { background: var(--k-bg); color: var(--k-fg); }
+.an-master-table td.mc-do { background: var(--d-bg); color: var(--d-fg); }
+.an-master-table td.mc-hol { background: rgba(254, 226, 226, 0.55); color: var(--a-fg); }
+[data-theme="dark"] .an-master-table td.mc-hol { background: rgba(153, 27, 27, 0.22); color: #fca5a5; }
+.an-master-table td.mc-hol-duty { box-shadow: inset 0 0 0 1.5px var(--s-bd); }
+.an-master-table td.mc-tot {
+  font-weight: 700;
+  background: var(--surface-alt);
+  min-width: 27px;
+  font-size: 10px;
+}
+.an-master-table td.mc-tot-work {
+  font-weight: 800;
+  background: var(--p-bg);
+  color: var(--p-fg);
+  min-width: 34px;
+}
+.an-master-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
   </style>
   <!-- Export Libraries (ExcelJS for exact styled .xlsx with formulas; jsPDF + AutoTable for official .pdf) -->
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" defer></script>
@@ -7337,6 +7473,161 @@ const COMPANIES = {
   }
 
   // ---------- Main Analytics Renderers ----------
+  // ---------- Monthly 1-Sheet Master Attendance Matrix ----------
+  function buildMasterMatrixData(company, ym) {
+    const cfg = COMPANIES[company];
+    const [year, month] = ym.split('-').map(Number);
+    const daysInMonth = new Date(year, month, 0).getDate();
+    const wkShort = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+    const days = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${ym}-${String(d).padStart(2, '0')}`;
+      const dt = new Date(year, month - 1, d);
+      const hol = getDateHolidayInfo(company, iso);
+      days.push({
+        day: d,
+        iso,
+        wk: wkShort[dt.getDay()],
+        isHoliday: hol.isHoliday,
+        holLabel: hol.isHoliday
+          ? [hol.isWeekly ? hol.weeklyName : '', ...hol.customHolidays.map((h) => h.name)].filter(Boolean).join(', ')
+          : ''
+      });
+    }
+
+    const roster = getOrderedRoster(company);
+    const slMap = getEmployeeSerialMap(company);
+    const recs = state.records[company] || {};
+    const sections = [];
+    const seen = new Set();
+
+    const buildEmpRow = (emp) => {
+      const totals = { p: 0, l: 0, sp: 0, w: 0, a: 0, cl: 0, sl: 0, d: 0, work: 0 };
+      const cells = days.map((dy) => {
+        const r = recs[dy.iso]?.[emp.id];
+        const st = r?.status || '';
+        let code = '';
+        let cls = '';
+        let tip = `${emp.name} • ${dy.iso}`;
+        if (st === 'present') { code = 'P'; cls = 'mc-p'; totals.p++; totals.work++; tip += ' — Present'; }
+        else if (st === 'late') { code = 'L'; cls = 'mc-l'; totals.l++; totals.work++; tip += ` — Late${r.inTime ? ' (' + r.inTime + ')' : ''}`; }
+        else if (st === 'support') {
+          const rawDet = String(r.detail || '').trim();
+          code = rawDet && rawDet.length <= 5 ? rawDet.toUpperCase() : 'SP';
+          cls = 'mc-sp';
+          totals.sp++;
+          totals.work++;
+          tip += ` — Support: ${rawDet || 'Support'}`;
+        }
+        else if (st === 'wfh') { code = 'W'; cls = 'mc-w'; totals.w++; totals.work++; tip += ` — WFH${r.detail ? ': ' + r.detail : ''}`; }
+        else if (st === 'absent') { code = 'A'; cls = 'mc-a'; totals.a++; tip += ' — Absent'; }
+        else if (st === 'casual') { code = 'CL'; cls = 'mc-cl'; totals.cl++; tip += ' — Casual Leave'; }
+        else if (st === 'sick') { code = 'SL'; cls = 'mc-sl'; totals.sl++; tip += ' — Sick Leave'; }
+        else if (st === 'dayoff') { code = 'DO'; cls = 'mc-do'; totals.d++; tip += ` — Day Off${r.detail ? ' (' + r.detail + ')' : ''}`; }
+        else if (dy.isHoliday) { code = 'H'; cls = 'mc-hol'; tip += ` — Holiday (${dy.holLabel})`; }
+
+        if (dy.isHoliday && st) {
+          cls += ' mc-hol-duty';
+          tip += ' [Special Holiday Support]';
+        }
+        if (r?.inTime && st) tip += ` | In: ${r.inTime}`;
+        if (r?.outTime && st) tip += ` | Out: ${r.outTime}`;
+        if (r?.remarks) tip += ` | ${r.remarks}`;
+        return { code, cls, tip, st, iso: dy.iso, isHoliday: dy.isHoliday };
+      });
+      return { emp, sl: slMap[emp.id] || 0, cells, totals };
+    };
+
+    for (const sec of (cfg?.sections || [])) {
+      const emps = roster.filter((e) => e.section === sec.id);
+      if (!emps.length) continue;
+      emps.forEach((e) => seen.add(e.id));
+      sections.push({ section: sec, rows: emps.map(buildEmpRow) });
+    }
+    const leftovers = roster.filter((e) => !seen.has(e.id));
+    if (leftovers.length) {
+      sections.push({ section: { id: 'other', uiLabel: 'Other', label: 'Other' }, rows: leftovers.map(buildEmpRow) });
+    }
+    return { days, sections, totalEmps: roster.length };
+  }
+
+  function buildMasterSheetHtml(data) {
+    const mx = buildMasterMatrixData(currentCompany, data.ym);
+    const bn = prefs.lang === 'bn';
+    const dayHeaders = mx.days.map((dy) =>
+      `<th class="${dy.isHoliday ? 'hol-col' : ''}" title="${escapeHtml(dy.iso + (dy.holLabel ? ' — ' + dy.holLabel : ''))}">${String(dy.day).padStart(2, '0')}<div style="font-size:8.5px;font-weight:500;opacity:0.85;">${dy.wk}</div></th>`
+    ).join('');
+
+    const totHeaders = ['P', 'L', 'SP', 'W', 'A', 'CL', 'SL', 'DO', bn ? 'মোট' : 'Work']
+      .map((h) => `<th class="tot-col">${escapeHtml(h)}</th>`).join('');
+
+    const bodyParts = [];
+    const totalCols = 3 + mx.days.length + 9;
+    for (const secBlock of mx.sections) {
+      bodyParts.push(`<tr class="master-sec"><td colspan="${totalCols}">${escapeHtml(getSectionUiLabel(secBlock.section))}</td></tr>`);
+      for (const r of secBlock.rows) {
+        if (analyticsScope !== 'all' && r.totals.work + r.totals.a + r.totals.cl + r.totals.sl + r.totals.d === 0) continue;
+        const cellsHtml = r.cells.map((c) =>
+          `<td class="mc-day ${c.cls}" data-jump-date="${escapeHtml(c.iso)}" data-tip="${escapeHtml(c.tip)}">${escapeHtml(c.code)}</td>`
+        ).join('');
+        bodyParts.push(`
+          <tr>
+            <td class="sticky-sl">${r.sl}</td>
+            <td class="sticky-name" title="${escapeHtml(r.emp.name)}"><span data-select-emp="${escapeHtml(r.emp.id)}" style="cursor:pointer;">${escapeHtml(r.emp.name)}</span></td>
+            <td class="sticky-desig" title="${escapeHtml(r.emp.designation)}">${escapeHtml(r.emp.designation)}</td>
+            ${cellsHtml}
+            <td class="mc-tot">${r.totals.p || ''}</td>
+            <td class="mc-tot">${r.totals.l || ''}</td>
+            <td class="mc-tot">${r.totals.sp || ''}</td>
+            <td class="mc-tot">${r.totals.w || ''}</td>
+            <td class="mc-tot">${r.totals.a || ''}</td>
+            <td class="mc-tot">${r.totals.cl || ''}</td>
+            <td class="mc-tot">${r.totals.sl || ''}</td>
+            <td class="mc-tot">${r.totals.d || ''}</td>
+            <td class="mc-tot mc-tot-work">${r.totals.work}</td>
+          </tr>
+        `);
+      }
+    }
+
+    return `
+      <div class="an-card">
+        <div class="an-card-head">
+          <div>
+            <h3>&#128203; ${bn ? 'মাসিক মাস্টার হাজিরা শিট (সব কর্মী একসাথে — ১ শিট)' : 'Monthly Master Attendance Sheet (All Staff — 1 Sheet)'} — ${escapeHtml(formatMonthLabel(data.ym))}</h3>
+            <div class="an-sub">${bn ? 'ডেইলি শিটের মতো সবাই এক সাথে (লাল = ছুটি • যেকোনো ঘরে ক্লিক করলে ওই তারিখে যাবে)' : 'All employees × all days of the month in one sheet (Red = Holiday • Click any cell to open that date)'}</div>
+          </div>
+          ${buildFeatureExportBtnsHtml('master')}
+        </div>
+        <div class="an-master-wrap">
+          <table class="an-master-table">
+            <thead>
+              <tr>
+                <th class="sticky-sl">SL</th>
+                <th class="sticky-name">${bn ? 'কর্মীর নাম' : 'Name'}</th>
+                <th class="sticky-desig">${bn ? 'পদবি' : 'Designation'}</th>
+                ${dayHeaders}
+                ${totHeaders}
+              </tr>
+            </thead>
+            <tbody>${bodyParts.join('')}</tbody>
+          </table>
+        </div>
+        <div class="an-master-legend">
+          <span class="an-chip st-present">P = Present</span>
+          <span class="an-chip st-late">L = Late</span>
+          <span class="an-chip st-support">SP/Site = Support</span>
+          <span class="an-chip st-wfh">W = WFH</span>
+          <span class="an-chip st-absent">A = Absent</span>
+          <span class="an-chip st-casual">CL = Casual</span>
+          <span class="an-chip st-sick">SL = Sick</span>
+          <span class="an-chip st-dayoff">DO = Day Off</span>
+          <span class="an-chip" style="background:var(--a-bg);color:var(--a-fg);border-color:var(--a-bd);">H = Holiday</span>
+        </div>
+      </div>
+    `;
+  }
+
   function renderOverallMonthlyHtml(data, keys) {
     const tCounts = data.totals;
     const worked = tCounts.present + tCounts.late + tCounts.support + tCounts.wfh;
@@ -7421,6 +7712,8 @@ const COMPANIES = {
           <div class="an-kpi-sub">CL:${tCounts.casual} SL:${tCounts.sick} Off:${tCounts.dayoff}</div>
         </div>
       </div>
+
+      ${buildMasterSheetHtml(data)}
 
       <div class="an-grid-main">
         <div class="an-card">
@@ -7658,6 +7951,54 @@ const COMPANIES = {
       : ['present', 'late', 'support', 'wfh', 'absent', 'casual', 'sick'];
     const stHeaders = keys.map((k) => EN_STATUS_MAP[k]);
     const monthTitle = enMonthTitle(data.ym);
+
+    if (featureKey === 'master') {
+      const mx = buildMasterMatrixData(currentCompany, data.ym);
+      const ws = getMonthWorkingDaysSummary(currentCompany, data.ym);
+      const headers = [
+        'SL', 'Name', 'Designation',
+        ...mx.days.map((dy) => `${String(dy.day).padStart(2, '0')}\n${dy.wk}`),
+        'P', 'L', 'SP', 'W', 'A', 'CL', 'SL', 'DO', 'Work'
+      ];
+      const rows = [];
+      const metaRows = []; // track section banners & holiday cols for Excel/PDF coloring
+      const sumT = { p: 0, l: 0, sp: 0, w: 0, a: 0, cl: 0, sl: 0, d: 0, work: 0 };
+      for (const secBlock of mx.sections) {
+        const visibleRows = secBlock.rows.filter((r) => analyticsScope === 'all' || r.totals.work + r.totals.a + r.totals.cl + r.totals.sl + r.totals.d > 0);
+        if (!visibleRows.length) continue;
+        rows.push([secBlock.section.label || secBlock.section.uiLabel, ...new Array(headers.length - 1).fill('')]);
+        metaRows.push({ isSection: true });
+        for (const r of visibleRows) {
+          rows.push([
+            r.sl, r.emp.name, r.emp.designation,
+            ...r.cells.map((c) => c.code),
+            r.totals.p || '', r.totals.l || '', r.totals.sp || '', r.totals.w || '',
+            r.totals.a || '', r.totals.cl || '', r.totals.sl || '', r.totals.d || '', r.totals.work
+          ]);
+          metaRows.push({ isSection: false, codes: r.cells.map((c) => ({ st: c.st, isHol: c.isHoliday })) });
+          sumT.p += r.totals.p; sumT.l += r.totals.l; sumT.sp += r.totals.sp; sumT.w += r.totals.w;
+          sumT.a += r.totals.a; sumT.cl += r.totals.cl; sumT.sl += r.totals.sl; sumT.d += r.totals.d; sumT.work += r.totals.work;
+        }
+      }
+      const totalsRow = [
+        '', 'GRAND TOTAL', `${mx.totalEmps} Staff`,
+        ...mx.days.map(() => ''),
+        sumT.p, sumT.l, sumT.sp, sumT.w, sumT.a, sumT.cl, sumT.sl, sumT.d, sumT.work
+      ];
+      return {
+        sheetName: 'Master Sheet',
+        title: `Monthly Master Attendance Sheet — ${monthTitle}`,
+        subtitle: `${cfg.name} (${cfg.shortName}) | Working Days: ${ws.workingDays} (${ws.calendarDays} - ${ws.totalHolidays} holidays) | All Employees in 1 Sheet`,
+        headers,
+        rows,
+        totalsRow,
+        colWidths: [4.5, 22, 18, ...mx.days.map(() => 4.2), 4.2, 4.2, 4.2, 4.2, 4.2, 4.2, 4.2, 4.2, 5.8],
+        orientation: 'landscape',
+        isMasterSheet: true,
+        holidayDayFlags: mx.days.map((d) => d.isHoliday),
+        metaRows
+      };
+    }
 
     if (featureKey === 'daily') {
       const rows = data.daily.map((d) => [
@@ -7987,24 +8328,59 @@ const COMPANIES = {
       hRow.height = 20;
       for (let c = 1; c <= colCount; c++) {
         const cell = ws.getCell(4, c);
-        cell.font = { name: 'Calibri', size: 10, bold: true };
-        cell.fill = fillOf(cfg.slHeaderFillHex);
+        const isHolHeader = sec.isMasterSheet && c >= 4 && c < 4 + sec.holidayDayFlags.length && sec.holidayDayFlags[c - 4];
+        cell.font = { name: 'Calibri', size: sec.isMasterSheet ? 8.5 : 10, bold: true, color: isHolHeader ? { argb: 'FF991B1B' } : undefined };
+        cell.fill = fillOf(isHolHeader ? 'FEE2E2' : cfg.slHeaderFillHex);
         cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
         cell.border = thinBorder;
       }
 
+      const masterHex = {
+        present: 'DCFCE7', late: 'FEF3C7', support: 'DBEAFE', wfh: 'F3E8FF',
+        absent: 'FEE2E2', casual: 'CCFBF1', sick: 'FFE4E6', dayoff: 'E2E8F0'
+      };
       let rIdx = 5;
-      for (const rVals of sec.rows) {
+      for (let ri = 0; ri < sec.rows.length; ri++) {
+        const rVals = sec.rows[ri];
+        const mMeta = sec.isMasterSheet ? sec.metaRows?.[ri] : null;
         const row = ws.getRow(rIdx);
+        if (mMeta?.isSection) {
+          ws.mergeCells(rIdx, 1, rIdx, colCount);
+          const sc = ws.getCell(rIdx, 1);
+          sc.value = rVals[0];
+          sc.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF1E3A8A' } };
+          sc.fill = fillOf(cfg.sectionFillHex);
+          sc.alignment = { horizontal: 'left', vertical: 'middle' };
+          sc.border = thinBorder;
+          row.height = 15;
+          rIdx++;
+          continue;
+        }
         row.values = rVals;
-        row.height = sec.sheetName === 'Calendar' ? 34 : 18;
+        row.height = sec.sheetName === 'Calendar' ? 34 : (sec.isMasterSheet ? 14 : 18);
         for (let c = 1; c <= colCount; c++) {
           const cell = ws.getCell(rIdx, c);
-          cell.font = { name: 'Calibri', size: 10 };
+          cell.font = { name: 'Calibri', size: sec.isMasterSheet ? 7.5 : 10 };
           cell.border = thinBorder;
-          const isLeft = typeof rVals[c - 1] === 'string' && c > 1 && rVals[c - 1].length > 10 && sec.sheetName !== 'Calendar';
-          cell.alignment = { horizontal: isLeft ? 'left' : 'center', vertical: 'middle', wrapText: true };
-          if (rIdx % 2 === 0) cell.fill = fillOf('F8FAFC');
+          const isLeft = sec.isMasterSheet
+            ? (c === 2 || c === 3)
+            : (typeof rVals[c - 1] === 'string' && c > 1 && rVals[c - 1].length > 10 && sec.sheetName !== 'Calendar');
+          cell.alignment = { horizontal: isLeft ? 'left' : 'center', vertical: 'middle', wrapText: !sec.isMasterSheet };
+          if (sec.isMasterSheet && c >= 4 && c < 4 + sec.holidayDayFlags.length) {
+            const cm = mMeta?.codes?.[c - 4];
+            if (cm?.st && masterHex[cm.st]) {
+              cell.fill = fillOf(masterHex[cm.st]);
+              cell.font = { name: 'Calibri', size: 7, bold: true };
+            } else if (cm?.isHol) {
+              cell.fill = fillOf('FEE2E2');
+              cell.font = { name: 'Calibri', size: 7, bold: true, color: { argb: 'FF991B1B' } };
+            }
+          } else if (sec.isMasterSheet && c === colCount) {
+            cell.fill = fillOf('DCFCE7');
+            cell.font = { name: 'Calibri', size: 8, bold: true };
+          } else if (rIdx % 2 === 0) {
+            cell.fill = fillOf('F8FAFC');
+          }
         }
         rIdx++;
       }
@@ -8015,13 +8391,13 @@ const COMPANIES = {
         row.height = 20;
         for (let c = 1; c <= colCount; c++) {
           const cell = ws.getCell(rIdx, c);
-          cell.font = { name: 'Calibri', size: 10, bold: true };
+          cell.font = { name: 'Calibri', size: sec.isMasterSheet ? 8 : 10, bold: true };
           cell.fill = fillOf(cfg.sectionFillHex);
           cell.alignment = { horizontal: 'center', vertical: 'middle' };
           cell.border = thinBorder;
         }
       }
-      ws.views = [{ state: 'frozen', ySplit: 4 }];
+      ws.views = [sec.isMasterSheet ? { state: 'frozen', xSplit: 3, ySplit: 4 } : { state: 'frozen', ySplit: 4 }];
     }
 
     const buffer = await wb.xlsx.writeBuffer();
@@ -8071,7 +8447,13 @@ const COMPANIES = {
       doc.setFontSize(8.5);
       doc.text(sec.subtitle, pw / 2, 22, { align: 'center' });
 
-      const body = sec.rows.map((r) => r.map((v) => String(v ?? '')));
+      const isMaster = !!sec.isMasterSheet;
+      const body = sec.rows.map((r, ri) => {
+        if (isMaster && sec.metaRows?.[ri]?.isSection) {
+          return [{ content: String(r[0] ?? ''), colSpan: sec.headers.length, styles: { fillColor: secRgb, fontStyle: 'bold', halign: 'left', cellPadding: 0.9 } }];
+        }
+        return r.map((v) => String(v ?? ''));
+      });
       if (sec.totalsRow) {
         body.push(sec.totalsRow.map((v) => ({
           content: String(v ?? ''),
@@ -8079,19 +8461,36 @@ const COMPANIES = {
         })));
       }
 
+      const masterPdfRgb = {
+        present: [220, 252, 231], late: [254, 243, 199], support: [219, 234, 254], wfh: [243, 232, 255],
+        absent: [254, 226, 226], casual: [204, 251, 241], sick: [255, 228, 230], dayoff: [226, 232, 240]
+      };
+      const colStyles = {};
+      if (isMaster) {
+        const nDays = sec.holidayDayFlags.length;
+        const fixedW = 5 + 29 + 22 + (8 * 4.5) + 6.5; // 98.5mm -> remaining ~188.5mm on 287mm usable landscape width
+        const dayW = (287 - fixedW) / Math.max(1, nDays);
+        colStyles[0] = { cellWidth: 5 };
+        colStyles[1] = { cellWidth: 29, halign: 'left' };
+        colStyles[2] = { cellWidth: 22, halign: 'left' };
+        for (let d = 0; d < nDays; d++) colStyles[3 + d] = { cellWidth: dayW };
+        for (let t = 0; t < 8; t++) colStyles[3 + nDays + t] = { cellWidth: 4.5 };
+        colStyles[3 + nDays + 8] = { cellWidth: 6.5, fontStyle: 'bold' };
+      }
+
       doc.autoTable({
-        startY: 29,
-        margin: { left: 10, right: 10, top: 10, bottom: 12 },
+        startY: isMaster ? 27.5 : 29,
+        margin: isMaster ? { left: 5, right: 5, top: 6, bottom: 8 } : { left: 10, right: 10, top: 10, bottom: 12 },
         head: [sec.headers],
         body,
         theme: 'grid',
         styles: {
           font: 'helvetica',
-          fontSize: sec.headers.length > 10 ? 6.5 : 8,
+          fontSize: isMaster ? 4.4 : (sec.headers.length > 10 ? 6.5 : 8),
           textColor: [0, 0, 0],
           lineColor: [0, 0, 0],
-          lineWidth: 0.15,
-          cellPadding: sec.sheetName === 'Calendar' ? 2.5 : 1.6,
+          lineWidth: isMaster ? 0.1 : 0.15,
+          cellPadding: isMaster ? 0.65 : (sec.sheetName === 'Calendar' ? 2.5 : 1.6),
           halign: 'center',
           valign: 'middle'
         },
@@ -8100,7 +8499,26 @@ const COMPANIES = {
           textColor: [0, 0, 0],
           fontStyle: 'bold'
         },
+        columnStyles: colStyles,
         didParseCell: (info) => {
+          if (isMaster) {
+            const nDays = sec.holidayDayFlags.length;
+            if (info.section === 'head' && info.column.index >= 3 && info.column.index < 3 + nDays && sec.holidayDayFlags[info.column.index - 3]) {
+              info.cell.styles.fillColor = [254, 226, 226];
+              info.cell.styles.textColor = [153, 27, 27];
+            } else if (info.section === 'body') {
+              const m = sec.metaRows?.[info.row.index];
+              if (m && !m.isSection && info.column.index >= 3 && info.column.index < 3 + nDays) {
+                const cm = m.codes?.[info.column.index - 3];
+                if (cm?.st && masterPdfRgb[cm.st]) info.cell.styles.fillColor = masterPdfRgb[cm.st];
+                else if (cm?.isHol) {
+                  info.cell.styles.fillColor = [254, 226, 226];
+                  info.cell.styles.textColor = [153, 27, 27];
+                }
+              }
+            }
+            return;
+          }
           if (info.section === 'body' && sec.sheetName !== 'Calendar' && info.column.index >= 1) {
             const txt = String(info.cell.raw ?? '');
             if (txt.length > 16) info.cell.styles.halign = 'left';
@@ -8134,6 +8552,7 @@ const COMPANIES = {
         filename = `Employee Monthly ${cfg.shortName}${whoToken}_${data.ym}.${ext}`;
       } else {
         sections = [
+          buildAnalyticsSection('master', data),
           buildAnalyticsSection('daily', data),
           buildAnalyticsSection('status', data),
           buildAnalyticsSection('employees', data),
