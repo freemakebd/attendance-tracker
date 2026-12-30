@@ -1,0 +1,6 @@
+# Exclude local SQL seed/backup files containing company employee & attendance data
+supabase/02_seed.sql
+supabase/03_december_2026_clean.sql
+*.log
+.DS_Store
+Thumbs.db
