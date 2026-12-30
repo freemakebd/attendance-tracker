@@ -2726,6 +2726,7 @@ table.att-table {
       <div class="holiday-bar-group">
         <span class="holiday-count-chip" id="monthWorkingDaysChip" style="background:var(--p-bg);color:var(--p-fg);border-color:var(--p-bd);font-weight:700;">— Working Days</span>
         <span class="holiday-count-chip" id="holidayCountChip">0 Govt / Official Off</span>
+        <button type="button" class="btn btn-subtle" id="btnCloudAudit" title="Check missing attendance dates in cloud and upload with 1 click">&#9729; Missing Check</button>
         <button type="button" class="btn btn-subtle" id="btnManageHolidays">&#128197; Manage Holidays</button>
       </div>
     </section>
@@ -3332,6 +3333,77 @@ table.att-table {
           <button type="button" class="btn btn-subtle" id="btnPdfReviewPrint">&#128424; Print</button>
           <button type="button" class="btn" id="btnPdfReviewCancel">Cancel</button>
           <button type="button" class="btn btn-pdf" id="btnPdfReviewDownload">&#11015; Confirm &amp; Download PDF</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cloud Missing Dates Checker & 1-Click Upload Modal -->
+  <div class="modal-backdrop" id="cloudAuditModal" role="dialog" aria-modal="true" aria-labelledby="caModalTitle">
+    <div class="modal wa-modal">
+      <div class="wa-head-row">
+        <h2 id="caModalTitle">&#9729; Cloud Missing Dates Checker</h2>
+        <span class="wa-chip info" id="caRangeChip"></span>
+      </div>
+
+      <div class="wa-modal-body">
+        <div class="wa-section">
+          <div class="wa-controls-grid">
+            <div class="wa-ctrl">
+              <label for="caFromDate" id="lblCaFrom">From Date</label>
+              <input type="date" id="caFromDate" />
+            </div>
+            <div class="wa-ctrl">
+              <label for="caToDate" id="lblCaTo">To Date</label>
+              <input type="date" id="caToDate" />
+            </div>
+            <div class="wa-ctrl">
+              <label for="caCoFilter" id="lblCaCo">Company</label>
+              <select id="caCoFilter">
+                <option value="ALL">Both FSL &amp; FTL</option>
+                <option value="FSL">FSL Only</option>
+                <option value="FTL">FTL Only</option>
+              </select>
+            </div>
+            <div class="wa-ctrl" style="display:flex;align-items:flex-end;">
+              <button type="button" class="btn btn-primary btn-subtle" id="btnCaCheck" style="width:100%;">&#128269; Check Cloud</button>
+            </div>
+          </div>
+          <div class="wa-mode-row" style="margin-top:8px;padding-top:8px;">
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--text-secondary);font-size:12px;">
+              <input type="checkbox" id="caIncludeBlank" style="accent-color:var(--primary);" />
+              <span id="lblCaIncludeBlank">Also show blank-status rows (e.g. PART TIME / Not Yet)</span>
+            </label>
+            <span id="caNote" style="font-size:11.5px;color:var(--text-muted);">Holidays &amp; resigned staff are skipped automatically.</span>
+          </div>
+        </div>
+
+        <div class="wa-section" style="margin-bottom:0;">
+          <div class="wa-stats-bar" id="caStatsBar"></div>
+          <div class="wa-preview-wrap" style="max-height:360px;">
+            <table class="wa-preview-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Day</th>
+                  <th>Co</th>
+                  <th>Cloud Saved</th>
+                  <th>Missing</th>
+                  <th>Employees Missing</th>
+                  <th style="text-align:center;">Action</th>
+                </tr>
+              </thead>
+              <tbody id="caTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="wa-footer-bar">
+        <span id="caFooterSummary" style="font-size:12px;color:var(--text-secondary);font-weight:600;"></span>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn" id="btnCaClose">Close</button>
+          <button type="button" class="btn btn-primary" id="btnCaUploadAll" disabled>&#9729; Upload All Missing</button>
         </div>
       </div>
     </div>
@@ -5796,6 +5868,7 @@ const COMPANIES = {
     renderHolidayBanner();
     renderCarriedBanner();
     renderTable();
+    if (typeof updateCloudAuditBadge === 'function') updateCloudAuditBadge();
   }
 
   // ---------- Row Interaction ----------
@@ -10380,6 +10453,273 @@ const COMPANIES = {
     if (file) pdfParseFiles([file]);
   }
 
+  // ---------- Cloud Missing Dates Checker & 1-Click Upload ----------
+  let caResults = []; // [{ date, dowName, company, activeCount, savedCount, missingEmps, blankEmps, status }]
+
+  function computeCloudAuditRows(fromIso, toIso, coFilter = 'ALL', includeBlank = false) {
+    const dates = enumerateDateRange(fromIso, toIso);
+    if (!Array.isArray(dates)) return { rows: [], complete: 0, partial: 0, missing: 0, holidays: 0 };
+
+    const companies = coFilter === 'ALL' ? ['FSL', 'FTL'] : [coFilter];
+    const dowNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const rows = [];
+    let complete = 0, partial = 0, missing = 0, holidays = 0;
+
+    for (const d of dates) {
+      const [y, m, day] = d.split('-').map(Number);
+      const dowName = dowNames[new Date(y, m - 1, day).getDay()];
+      for (const co of companies) {
+        if (getDateHolidayInfo(co, d).isHoliday) {
+          holidays++;
+          continue;
+        }
+        const roster = getOrderedRoster(co);
+        if (!roster.length) continue;
+        // Skip purely auto-carried in-memory previews that aren't actually saved in cloud yet!
+        const dayKey = `${co}|${d}`;
+        const isUnsavedPreview = carriedInfoByDay.has(dayKey);
+        const dayMap = isUnsavedPreview ? {} : (state.records[co]?.[d] || {});
+
+        const missingEmps = [];
+        const blankEmps = [];
+        let savedCount = 0;
+        for (const emp of roster) {
+          const rec = dayMap[emp.id];
+          if (!rec) {
+            missingEmps.push(emp);
+          } else {
+            savedCount++;
+            if (!rec.status) blankEmps.push(emp);
+          }
+        }
+        const gapCount = missingEmps.length + (includeBlank ? blankEmps.length : 0);
+        if (gapCount === 0) {
+          complete++;
+          continue;
+        }
+        if (savedCount === 0) missing++;
+        else partial++;
+        rows.push({
+          date: d,
+          dowName,
+          company: co,
+          activeCount: roster.length,
+          savedCount,
+          missingEmps,
+          blankEmps,
+          targetEmps: includeBlank ? missingEmps.concat(blankEmps) : missingEmps,
+          status: savedCount === 0 ? 'missing' : 'partial'
+        });
+      }
+    }
+    return { rows, complete, partial, missing, holidays };
+  }
+
+  function updateCloudAuditBadge() {
+    const btn = $('btnCloudAudit');
+    if (!btn) return;
+    const ym = currentDate.slice(0, 7);
+    const today = todayIso();
+    const fromIso = `${ym}-01`;
+    const toIso = today < fromIso ? fromIso : (today.slice(0, 7) === ym ? today : `${ym}-${String(new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate()).padStart(2, '0')}`);
+    const res = computeCloudAuditRows(fromIso, toIso, currentCompany, false);
+    const n = res.rows.length;
+    const bn = prefs.lang === 'bn';
+    if (n > 0) {
+      btn.textContent = bn ? `☁ মিসিং (${n})` : `☁ Missing (${n})`;
+      btn.style.background = 'var(--a-bg)';
+      btn.style.color = 'var(--a-fg)';
+      btn.style.borderColor = 'var(--a-bd)';
+    } else {
+      btn.textContent = bn ? '☁ ক্লাউড OK ✓' : '☁ Cloud OK ✓';
+      btn.style.background = 'var(--p-bg)';
+      btn.style.color = 'var(--p-fg)';
+      btn.style.borderColor = 'var(--p-bd)';
+    }
+  }
+
+  function renderCloudAuditResults() {
+    const fromIso = $('caFromDate').value;
+    const toIso = $('caToDate').value;
+    const coFilter = $('caCoFilter').value || 'ALL';
+    const includeBlank = !!$('caIncludeBlank').checked;
+    const bn = prefs.lang === 'bn';
+
+    if (!fromIso || !toIso) return;
+    const res = computeCloudAuditRows(fromIso, toIso, coFilter, includeBlank);
+    if (res.rows === undefined) return;
+    caResults = res.rows;
+
+    $('caRangeChip').textContent = `${fromIso} → ${toIso}`;
+    $('caStatsBar').innerHTML = `
+      <span class="wa-chip ok">&#10003; ${res.complete} complete</span>
+      ${res.partial ? `<span class="wa-chip warn">${res.partial} partial</span>` : ''}
+      ${res.missing ? `<span class="wa-chip" style="background:var(--a-bg);color:var(--a-fg);border-color:var(--a-bd);">${res.missing} missing</span>` : ''}
+      <span class="wa-chip info">${res.holidays} holidays skipped</span>
+    `;
+
+    const tbody = $('caTableBody');
+    if (!caResults.length) {
+      tbody.innerHTML = `<tr><td colspan="7" class="wa-empty" style="color:var(--p-fg);font-weight:700;">${bn
+        ? '✓ দারুণ! নির্বাচিত রেঞ্জে কোনো ডেটা ক্লাউডে মিসিং নেই।'
+        : '✓ All working dates in this range are 100% complete in the cloud!'}</td></tr>`;
+      $('btnCaUploadAll').disabled = true;
+      $('caFooterSummary').textContent = bn ? 'কোনো মিসিং তারিখ নেই' : 'No missing dates found';
+      return;
+    }
+
+    const totalMissingRows = caResults.reduce((s, r) => s + r.targetEmps.length, 0);
+    tbody.innerHTML = caResults.map((r, idx) => {
+      const namesPreview = r.targetEmps.slice(0, 3).map((e) => e.name).join(', ')
+        + (r.targetEmps.length > 3 ? ` +${r.targetEmps.length - 3} more` : '');
+      const fullNames = r.targetEmps.map((e) => e.name).join(', ');
+      const badgeCls = r.status === 'missing' ? 'holiday' : 'overwrite';
+      const badgeLbl = r.status === 'missing' ? 'MISSING' : 'PARTIAL';
+      return `
+        <tr class="${r.status === 'missing' ? 'row-holiday' : 'row-overwrite'}">
+          <td>
+            <button type="button" class="btn btn-subtle" data-ca-jump-co="${escapeHtml(r.company)}" data-ca-jump-date="${escapeHtml(r.date)}" style="padding:2px 7px;font-size:11.5px;font-family:ui-monospace,Consolas,monospace;" title="Open in Daily Sheet">${escapeHtml(r.date)}</button>
+          </td>
+          <td style="font-size:11.5px;font-weight:600;">${escapeHtml(r.dowName)}</td>
+          <td><span class="wa-chip info" style="padding:1px 6px;font-size:10px;">${escapeHtml(r.company)}</span></td>
+          <td style="white-space:nowrap;font-weight:700;">${r.savedCount} / ${r.activeCount}</td>
+          <td><span class="wa-action-tag ${badgeCls}">${badgeLbl} (${r.targetEmps.length})</span></td>
+          <td style="font-size:11px;color:var(--text-secondary);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(fullNames)}">${escapeHtml(namesPreview)}</td>
+          <td style="text-align:center;">
+            <button type="button" class="btn btn-primary btn-subtle" data-ca-upload-idx="${idx}" style="padding:3px 10px;font-size:11.5px;" title="Upload missing rows from last active date">&#8593; ${bn ? 'আপলোড' : 'Upload'}</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    $('btnCaUploadAll').disabled = false;
+    $('btnCaUploadAll').textContent = bn ? `☁ সব মিসিং আপলোড (${totalMissingRows}টি)` : `☁ Upload All Missing (${totalMissingRows})`;
+    $('caFooterSummary').textContent = bn
+      ? `${caResults.length}টি অসম্পূর্ণ তারিখ • মোট ${totalMissingRows}টি মিসিং এন্ট্রি`
+      : `${caResults.length} incomplete date(s) • ${totalMissingRows} missing row(s)`;
+  }
+
+  async function syncMissingDateRow(rowItem) {
+    const co = rowItem.company;
+    const d = rowItem.date;
+    const cfg = COMPANIES[co] || getCompanyConfig();
+    const defaultIn = cfg.defaultInTime || '10.00 AM';
+    const defaultOut = cfg.defaultOutTime || '6.00 PM';
+
+    // Find previous non-holiday dates with real data (excluding unsaved preview days!)
+    const searchDates = Object.keys(state.records[co] || {})
+      .filter((dt) => dt < d && !carriedInfoByDay.has(`${co}|${dt}`) && !getDateHolidayInfo(co, dt).isHoliday && dayHasRealAttendanceData(co, dt))
+      .sort()
+      .reverse();
+
+    if (!state.records[co][d] || carriedInfoByDay.has(`${co}|${d}`)) {
+      state.records[co][d] = carriedInfoByDay.has(`${co}|${d}`) ? { ...state.records[co][d] } : {};
+      carriedInfoByDay.delete(`${co}|${d}`);
+    }
+
+    const batch = [];
+    for (const emp of rowItem.targetEmps) {
+      const hit = findLatestPrevRecordForEmployee(co, d, emp.id, searchDates);
+      const rec = hit ? {
+        status: hit.rec.status || 'present',
+        detail: hit.rec.detail || '',
+        inTime: defaultIn,
+        outTime: hit.rec.outTime || defaultOut,
+        remarks: hit.rec.remarks || ''
+      } : {
+        status: emp.defaultStatus || 'present',
+        detail: emp.defaultDetail || '',
+        inTime: defaultIn,
+        outTime: defaultOut,
+        remarks: emp.defaultRemarks || ''
+      };
+      state.records[co][d][emp.id] = rec;
+      batch.push({ empId: emp.id, rec });
+    }
+
+    for (let i = 0; i < batch.length; i += 100) {
+      await upsertAttendanceRows(co, d, batch.slice(i, i + 100));
+    }
+    dayAutoFilledSet.add(`${co}|${d}`);
+    return batch.length;
+  }
+
+  async function caUploadSingle(idx, btnEl) {
+    const item = caResults[idx];
+    if (!item) return;
+    if (btnEl) { btnEl.disabled = true; btnEl.textContent = '...'; }
+    try {
+      const cnt = await syncMissingDateRow(item);
+      renderSavedDatesDropdown();
+      renderAll();
+      if (currentView === 'analytics') renderAnalytics();
+      renderCloudAuditResults();
+      showToast(prefs.lang === 'bn'
+        ? `${item.company} (${item.date}): ${cnt}টি মিসিং এন্ট্রি ক্লাউডে আপলোড হয়েছে ✓`
+        : `${item.company} (${item.date}): uploaded ${cnt} missing row(s) to cloud ✓`);
+    } catch (err) {
+      console.error('Cloud audit upload error:', err);
+      showToast('Upload error: ' + (err.message || err));
+      if (btnEl) { btnEl.disabled = false; btnEl.textContent = '↑ Retry'; }
+    }
+  }
+
+  async function caUploadAll() {
+    if (!caResults.length) return;
+    const totalRows = caResults.reduce((s, r) => s + r.targetEmps.length, 0);
+    const msg = prefs.lang === 'bn'
+      ? `${caResults.length}টি অসম্পূর্ণ তারিখের মোট ${totalRows}টি মিসিং এন্ট্রি শেষ সক্রিয় দিন থেকে নিয়ে ক্লাউডে আপলোড করবেন? (আগে সেভ করা ডেটা পরিবর্তন হবে না)`
+      : `Upload ${totalRows} missing row(s) across ${caResults.length} date(s) using each employee's last active date? (Existing saved rows stay untouched.)`;
+    if (!confirm(msg)) return;
+
+    const btn = $('btnCaUploadAll');
+    btn.disabled = true;
+    btn.textContent = 'Uploading...';
+    let doneRows = 0;
+    try {
+      for (const item of caResults.slice()) {
+        doneRows += await syncMissingDateRow(item);
+      }
+      renderSavedDatesDropdown();
+      renderAll();
+      if (currentView === 'analytics') renderAnalytics();
+      renderCloudAuditResults();
+      showToast(prefs.lang === 'bn'
+        ? `মোট ${doneRows}টি মিসিং এন্ট্রি ক্লাউডে আপলোড সম্পন্ন ✓`
+        : `Uploaded ${doneRows} missing row(s) to cloud ✓`);
+    } catch (err) {
+      console.error('Cloud audit bulk upload error:', err);
+      showToast('Upload error: ' + (err.message || err));
+      btn.disabled = false;
+    }
+  }
+
+  function openCloudAuditModal() {
+    const ym = currentDate.slice(0, 7);
+    const today = todayIso();
+    const fromIso = `${ym}-01`;
+    const lastDayOfMonth = `${ym}-${String(new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate()).padStart(2, '0')}`;
+    const toIso = (today >= fromIso && today <= lastDayOfMonth) ? today : lastDayOfMonth;
+    $('caFromDate').value = fromIso;
+    $('caToDate').value = toIso;
+    const bn = prefs.lang === 'bn';
+    $('caModalTitle').textContent = bn ? '☁ ক্লাউড মিসিং ডেট চেকার' : '☁ Cloud Missing Dates Checker';
+    $('lblCaFrom').textContent = bn ? 'শুরুর তারিখ' : 'From Date';
+    $('lblCaTo').textContent = bn ? 'শেষ তারিখ' : 'To Date';
+    $('lblCaCo').textContent = bn ? 'প্রতিষ্ঠান' : 'Company';
+    $('btnCaCheck').textContent = bn ? '🔍 চেক করুন' : '🔍 Check Cloud';
+    $('lblCaIncludeBlank').textContent = bn ? 'ফাঁকা স্ট্যাটাস (PART TIME / Not Yet) সহ দেখান' : 'Also show blank-status rows (e.g. PART TIME / Not Yet)';
+    $('caNote').textContent = bn ? 'ছুটির দিন ও রিজাইন কর্মীরা অটো বাদ দেওয়া হয়।' : 'Holidays & resigned staff are skipped automatically.';
+    $('btnCaClose').textContent = bn ? 'বন্ধ করুন' : 'Close';
+    renderCloudAuditResults();
+    $('cloudAuditModal').classList.add('open');
+  }
+
+  function closeCloudAuditModal() {
+    const m = $('cloudAuditModal');
+    if (m) m.classList.remove('open');
+  }
+
   // ---------- Event Wiring ----------
   function init() {
     // Theme & Language controls
@@ -10834,6 +11174,37 @@ const COMPANIES = {
       if (pdfReviewState?.blobUrl) window.open(pdfReviewState.blobUrl, '_blank', 'noopener');
     });
 
+    // Cloud Missing Dates Checker & 1-Click Upload wiring
+    $('btnCloudAudit').addEventListener('click', openCloudAuditModal);
+    $('btnCaClose').addEventListener('click', closeCloudAuditModal);
+    $('cloudAuditModal').addEventListener('click', (e) => {
+      if (e.target === $('cloudAuditModal')) closeCloudAuditModal();
+    });
+    $('btnCaCheck').addEventListener('click', renderCloudAuditResults);
+    $('caFromDate').addEventListener('change', renderCloudAuditResults);
+    $('caToDate').addEventListener('change', renderCloudAuditResults);
+    $('caCoFilter').addEventListener('change', renderCloudAuditResults);
+    $('caIncludeBlank').addEventListener('change', renderCloudAuditResults);
+    $('btnCaUploadAll').addEventListener('click', caUploadAll);
+    $('caTableBody').addEventListener('click', (e) => {
+      const upBtn = e.target.closest('button[data-ca-upload-idx]');
+      if (upBtn) {
+        caUploadSingle(parseInt(upBtn.dataset.caUploadIdx, 10), upBtn);
+        return;
+      }
+      const jmp = e.target.closest('button[data-ca-jump-date]');
+      if (jmp) {
+        closeCloudAuditModal();
+        const co = jmp.dataset.caJumpCo;
+        if (co && co !== currentCompany) {
+          currentCompany = co;
+          document.querySelectorAll('.company-tab').forEach((b) => b.classList.toggle('active', b.dataset.company === co));
+        }
+        currentDate = jmp.dataset.caJumpDate;
+        switchView('daily', currentDate);
+      }
+    });
+
     // Close time picker on outside click, Escape, or table scroll
     document.addEventListener('click', (e) => {
       const pop = $('timePickerPopover');
@@ -10852,6 +11223,7 @@ const COMPANIES = {
         closeSetAllOutModal();
         closeWaModal();
         closePdfModal();
+        closeCloudAuditModal();
         closeEmployeeModal();
       }
     });
