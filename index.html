@@ -8102,47 +8102,40 @@ const COMPANIES = {
         .map((e) => data.byEmp[e.id])
         .filter((eb) => analyticsScope === 'all' || eb.counts.total > 0);
       const ws = getMonthWorkingDaysSummary(currentCompany, data.ym);
-      const grand = { off: 0, sp: 0, wfh: 0, lv: 0, wk: 0 };
+      const grand = { p: 0, l: 0, sp: 0, w: 0, a: 0, cl: 0, sl: 0, d: 0, lv: 0, wk: 0, tot: 0 };
       const rows = list.map((eb) => {
         const c = eb.counts;
-        const officeDays = c.present + c.late;
-        const lvDays = c.casual + c.sick + c.dayoff + c.absent;
-        const wk = officeDays + c.support + c.wfh;
-        const lvParts = [];
-        if (c.casual) lvParts.push(`CL:${c.casual}`);
-        if (c.sick) lvParts.push(`SL:${c.sick}`);
-        if (c.dayoff) lvParts.push(`Off:${c.dayoff}`);
-        if (c.absent) lvParts.push(`A:${c.absent}`);
-        const lvText = lvParts.length ? lvParts.join(', ') : '0';
-        const whereText = Object.entries(eb.clients || {})
-          .sort((a, b) => b[1] - a[1])
-          .map(([site, cnt]) => `${site}: ${cnt}`)
-          .join(', ') || '—';
-        grand.off += officeDays;
-        grand.sp += c.support;
-        grand.wfh += c.wfh;
-        grand.lv += lvDays;
-        grand.wk += wk;
+        const lv = c.casual + c.sick;
+        const wk = c.present + c.late + c.support + c.wfh;
+        const tot = c.total;
+        grand.p += c.present; grand.l += c.late; grand.sp += c.support; grand.w += c.wfh;
+        grand.a += c.absent; grand.cl += c.casual; grand.sl += c.sick; grand.d += c.dayoff;
+        grand.lv += lv; grand.wk += wk; grand.tot += tot;
         return [
           slMap[eb.emp.id],
           eb.emp.name,
           eb.emp.designation,
-          officeDays,
+          c.present,
+          c.late,
           c.support,
-          whereText,
           c.wfh,
-          lvText,
-          wk
+          c.absent,
+          c.casual,
+          c.sick,
+          c.dayoff,
+          lv,
+          wk,
+          tot
         ];
       });
       return {
         sheetName: 'Short Summary',
         title: `Monthly Short Attendance Summary — ${monthTitle}`,
-        subtitle: `${cfg.name} (${cfg.shortName}) | Working Days: ${ws.workingDays} (${ws.calendarDays} - ${ws.totalHolidays} holidays) | Days Count by Location | Staff: ${list.length}`,
-        headers: ['SL', 'Employee Name', 'Designation', 'Office', 'Support', 'Where (Site: Days)', 'WFH', 'Leave / Off', 'Work'],
+        subtitle: `${cfg.name} (${cfg.shortName}) | Working Days: ${ws.workingDays} (${ws.calendarDays} - ${ws.totalHolidays} holidays) | Recorded Days: ${data.daily.length} | Staff: ${list.length}`,
+        headers: ['SL', 'Employee Name', 'Designation', 'Present', 'Late', 'Support', 'WFH', 'Absent', 'CL', 'SL', 'Day Off', 'Leave', 'Work', 'Total'],
         rows,
-        totalsRow: ['', 'GRAND TOTAL', `${list.length} Staff`, grand.off, grand.sp, '', grand.wfh, grand.lv, grand.wk],
-        colWidths: [5, 25, 22, 8, 9, 34, 7, 15, 8],
+        totalsRow: ['', 'TOTAL', `${list.length} Staff`, grand.p, grand.l, grand.sp, grand.w, grand.a, grand.cl, grand.sl, grand.d, grand.lv, grand.wk, grand.tot],
+        colWidths: [5, 25, 22, 8, 7, 8, 7, 8, 6, 6, 8, 8, 8, 8],
         orientation: 'portrait',
         isShortSummary: true
       };
@@ -8536,16 +8529,14 @@ const COMPANIES = {
         for (let t = 0; t < 8; t++) colStyles[3 + nDays + t] = { cellWidth: 4.5 };
         colStyles[3 + nDays + 8] = { cellWidth: 6.5, fontStyle: 'bold' };
       } else if (isShort) {
-        // Total = 194mm on 210mm A4 Portrait with 8mm margins
-        colStyles[0] = { cellWidth: 7 };
-        colStyles[1] = { cellWidth: 37, halign: 'left' };
-        colStyles[2] = { cellWidth: 31, halign: 'left' };
-        colStyles[3] = { cellWidth: 11 };
-        colStyles[4] = { cellWidth: 12 };
-        colStyles[5] = { cellWidth: 55, halign: 'left' };
-        colStyles[6] = { cellWidth: 10 };
-        colStyles[7] = { cellWidth: 19, halign: 'center' };
-        colStyles[8] = { cellWidth: 12, fontStyle: 'bold', fillColor: [220, 252, 231] };
+        // Total = 194mm on 210mm A4 Portrait with 8mm margins (14 separate numeric columns)
+        colStyles[0] = { cellWidth: 6 };
+        colStyles[1] = { cellWidth: 39, halign: 'left' };
+        colStyles[2] = { cellWidth: 33, halign: 'left' };
+        for (let k = 3; k <= 10; k++) colStyles[k] = { cellWidth: 10 };
+        colStyles[11] = { cellWidth: 12, fontStyle: 'bold', fillColor: [255, 228, 230] };
+        colStyles[12] = { cellWidth: 12, fontStyle: 'bold', fillColor: [220, 252, 231] };
+        colStyles[13] = { cellWidth: 12, fontStyle: 'bold' };
       }
 
       doc.autoTable({
