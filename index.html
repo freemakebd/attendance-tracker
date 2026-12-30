@@ -2922,6 +2922,8 @@ table.att-table {
           </select>
         </div>
         <div class="an-controls-group">
+          <button type="button" class="btn btn-excel btn-subtle" id="btnAnShortExcel" title="Download month-wise short summary counts (Excel)">&#128202; Short Excel</button>
+          <button type="button" class="btn btn-pdf btn-subtle" id="btnAnShortPdf" title="Review &amp; download month-wise short summary PDF (counts only)">&#128196; Short PDF</button>
           <button type="button" class="btn btn-excel btn-subtle" id="btnAnFullExcel" title="Download complete multi-sheet Excel report">&#128202; Full Excel</button>
           <button type="button" class="btn btn-pdf btn-subtle" id="btnAnFullPdf" title="Download complete PDF report">&#128196; Full PDF</button>
           <button type="button" class="btn btn-subtle" id="btnAnBackOverall" style="display:none;">&larr; Overall Team</button>
@@ -7033,6 +7035,10 @@ const COMPANIES = {
     $('btnAnOpenDaily').textContent = at('openDaily');
     const fullX = $('btnAnFullExcel');
     const fullP = $('btnAnFullPdf');
+    const shortX = $('btnAnShortExcel');
+    const shortP = $('btnAnShortPdf');
+    if (shortX) shortX.textContent = prefs.lang === 'bn' ? '📊 শর্ট Excel' : '📊 Short Excel';
+    if (shortP) shortP.textContent = prefs.lang === 'bn' ? '📄 শর্ট PDF' : '📄 Short PDF';
     const isEmp = analyticsEmployee !== 'all';
     if (fullX) fullX.textContent = prefs.lang === 'bn'
       ? (isEmp ? '📊 কর্মীর এক্সেল' : '📊 সম্পূর্ণ এক্সেল')
@@ -8090,6 +8096,49 @@ const COMPANIES = {
       };
     }
 
+    if (featureKey === 'short_summary') {
+      const slMap = getEmployeeSerialMap(currentCompany);
+      const list = data.roster
+        .map((e) => data.byEmp[e.id])
+        .filter((eb) => analyticsScope === 'all' || eb.counts.total > 0);
+      const ws = getMonthWorkingDaysSummary(currentCompany, data.ym);
+      const grand = { p: 0, l: 0, sp: 0, w: 0, a: 0, cl: 0, sl: 0, d: 0, lv: 0, wk: 0 };
+      const rows = list.map((eb) => {
+        const c = eb.counts;
+        const lv = c.casual + c.sick;
+        const wk = c.present + c.late + c.support + c.wfh;
+        grand.p += c.present; grand.l += c.late; grand.sp += c.support; grand.w += c.wfh;
+        grand.a += c.absent; grand.cl += c.casual; grand.sl += c.sick; grand.d += c.dayoff;
+        grand.lv += lv; grand.wk += wk;
+        return [
+          slMap[eb.emp.id],
+          eb.emp.name,
+          eb.emp.designation,
+          c.present || 0,
+          c.late || 0,
+          c.support || 0,
+          c.wfh || 0,
+          c.absent || 0,
+          c.casual || 0,
+          c.sick || 0,
+          c.dayoff || 0,
+          lv,
+          wk
+        ];
+      });
+      return {
+        sheetName: 'Short Summary',
+        title: `Monthly Short Attendance Summary — ${monthTitle}`,
+        subtitle: `${cfg.name} (${cfg.shortName}) | Working Days: ${ws.workingDays} (${ws.calendarDays} - ${ws.totalHolidays} holidays) | Recorded: ${data.daily.length} | Staff: ${list.length}`,
+        headers: ['SL', 'Employee Name', 'Designation', 'P', 'L', 'SP', 'WFH', 'A', 'CL', 'SL', 'Off', 'Leave', 'Work'],
+        rows,
+        totalsRow: ['', 'GRAND TOTAL', `${list.length} Staff`, grand.p, grand.l, grand.sp, grand.w, grand.a, grand.cl, grand.sl, grand.d, grand.lv, grand.wk],
+        colWidths: [5, 27, 24, 6, 6, 6, 7, 6, 6, 6, 6, 8, 8],
+        orientation: 'portrait',
+        isShortSummary: true
+      };
+    }
+
     if (featureKey === 'employees') {
       const slMap = getEmployeeSerialMap(currentCompany);
       const list = data.roster
@@ -8448,6 +8497,7 @@ const COMPANIES = {
       doc.text(sec.subtitle, pw / 2, 22, { align: 'center' });
 
       const isMaster = !!sec.isMasterSheet;
+      const isShort = !!sec.isShortSummary;
       const body = sec.rows.map((r, ri) => {
         if (isMaster && sec.metaRows?.[ri]?.isSection) {
           return [{ content: String(r[0] ?? ''), colSpan: sec.headers.length, styles: { fillColor: secRgb, fontStyle: 'bold', halign: 'left', cellPadding: 0.9 } }];
@@ -8476,21 +8526,29 @@ const COMPANIES = {
         for (let d = 0; d < nDays; d++) colStyles[3 + d] = { cellWidth: dayW };
         for (let t = 0; t < 8; t++) colStyles[3 + nDays + t] = { cellWidth: 4.5 };
         colStyles[3 + nDays + 8] = { cellWidth: 6.5, fontStyle: 'bold' };
+      } else if (isShort) {
+        // Total = 194mm on 210mm A4 Portrait with 8mm margins
+        colStyles[0] = { cellWidth: 8 };
+        colStyles[1] = { cellWidth: 46, halign: 'left' };
+        colStyles[2] = { cellWidth: 44, halign: 'left' };
+        for (let k = 3; k <= 10; k++) colStyles[k] = { cellWidth: 9 };
+        colStyles[11] = { cellWidth: 11, fontStyle: 'bold' };
+        colStyles[12] = { cellWidth: 13, fontStyle: 'bold', fillColor: [220, 252, 231] };
       }
 
       doc.autoTable({
-        startY: isMaster ? 27.5 : 29,
-        margin: isMaster ? { left: 5, right: 5, top: 6, bottom: 8 } : { left: 10, right: 10, top: 10, bottom: 12 },
+        startY: isMaster ? 27.5 : (isShort ? 28 : 29),
+        margin: isMaster ? { left: 5, right: 5, top: 6, bottom: 8 } : (isShort ? { left: 8, right: 8, top: 8, bottom: 10 } : { left: 10, right: 10, top: 10, bottom: 12 }),
         head: [sec.headers],
         body,
         theme: 'grid',
         styles: {
           font: 'helvetica',
-          fontSize: isMaster ? 4.4 : (sec.headers.length > 10 ? 6.5 : 8),
+          fontSize: isMaster ? 4.4 : (isShort ? 6.8 : (sec.headers.length > 10 ? 6.5 : 8)),
           textColor: [0, 0, 0],
           lineColor: [0, 0, 0],
           lineWidth: isMaster ? 0.1 : 0.15,
-          cellPadding: isMaster ? 0.65 : (sec.sheetName === 'Calendar' ? 2.5 : 1.6),
+          cellPadding: isMaster ? 0.65 : (isShort ? 1.15 : (sec.sheetName === 'Calendar' ? 2.5 : 1.6)),
           halign: 'center',
           valign: 'middle'
         },
@@ -10827,6 +10885,8 @@ const COMPANIES = {
       renderAnalytics();
     });
 
+    $('btnAnShortExcel').addEventListener('click', () => exportAnalyticsFeature('short_summary', 'excel'));
+    $('btnAnShortPdf').addEventListener('click', () => exportAnalyticsFeature('short_summary', 'pdf'));
     $('btnAnFullExcel').addEventListener('click', () => exportAnalyticsFeature('full', 'excel'));
     $('btnAnFullPdf').addEventListener('click', () => exportAnalyticsFeature('full', 'pdf'));
 
