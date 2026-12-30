@@ -2471,6 +2471,10 @@ table.att-table {
           <label for="authPassword" id="lblAuthPassword">Password</label>
           <input type="password" id="authPassword" required placeholder="••••••••" autocomplete="current-password" />
         </div>
+        <label style="display:inline-flex;align-items:center;gap:8px;margin:-4px 0 14px;font-size:12.5px;color:var(--text-secondary);cursor:pointer;user-select:none;">
+          <input type="checkbox" id="authRemember" checked style="width:15px;height:15px;accent-color:var(--primary);cursor:pointer;" />
+          <span id="lblAuthRemember">Remember me (keep me signed in)</span>
+        </label>
         <button type="submit" class="btn btn-primary auth-submit" id="btnAuthSubmit">&#128274; Sign In to Dashboard</button>
       </form>
 
@@ -3212,6 +3216,7 @@ const COMPANIES = {
     dateFormat: 'dd-mm-yyyy',
     wfhLabel: 'Support From Home',
     hasDayOff: true,
+    defaultInTime: '10.00 AM',
     defaultOutTime: '6.00 PM',
     weekendDays: [5, 6],
     headerFillHex: 'E2F0D9',
@@ -3238,6 +3243,7 @@ const COMPANIES = {
     dateFormat: 'dd/mm/yyyy',
     wfhLabel: 'Home Office',
     hasDayOff: false,
+    defaultInTime: '10.00 AM',
     defaultOutTime: '6.00 PM',
     weekendDays: [5, 6],
     headerFillHex: 'DEEBF7',
@@ -3955,6 +3961,8 @@ const COMPANIES = {
       $('authSubtitle').textContent = prefs.lang === 'bn' ? 'দৈনিক হাজিরা ব্যবস্থাপক — FSL ও FTL (Supabase)' : 'Daily Attendance Manager — FSL & FTL (Supabase)';
       $('lblAuthEmail').textContent = prefs.lang === 'bn' ? 'অ্যাডমিন ইমেইল' : 'Admin Email';
       $('lblAuthPassword').textContent = prefs.lang === 'bn' ? 'পাসওয়ার্ড' : 'Password';
+      const remLbl = $('lblAuthRemember');
+      if (remLbl) remLbl.textContent = prefs.lang === 'bn' ? 'মনে রাখুন (এই ডিভাইসে লগইন থাকবে)' : 'Remember me (keep me signed in)';
       $('btnAuthSubmit').innerHTML = prefs.lang === 'bn' ? '&#128274; ড্যাশবোর্ডে প্রবেশ করুন' : '&#128274; Sign In to Dashboard';
       $('authFooterNote').textContent = prefs.lang === 'bn' ? 'Supabase Auth ও RLS দ্বারা সুরক্ষিত' : 'Protected by Supabase Auth & RLS';
       $('btnLogout').textContent = prefs.lang === 'bn' ? 'লগআউট' : 'Logout';
@@ -4200,6 +4208,7 @@ const COMPANIES = {
         dateFormat: c.date_format || 'dd-mm-yyyy',
         wfhLabel: c.wfh_label || 'Support From Home',
         hasDayOff: Boolean(c.has_day_off),
+        defaultInTime: '10.00 AM',
         defaultOutTime: c.default_out_time || '6.00 PM',
         weekendDays: Array.isArray(c.weekend_days) ? c.weekend_days.map(Number) : [5, 6],
         headerFillHex: c.header_fill_hex || 'E2F0D9',
@@ -4774,6 +4783,7 @@ const COMPANIES = {
     sel.innerHTML = `<option value="">${bn ? '— কর্মী বাছুন —' : '— Select Employee —'}</option>` +
       roster.map((e) => `<option value="${escapeHtml(e.id)}">${serialMap[e.id]}. ${escapeHtml(e.name)} — ${escapeHtml(e.designation)}</option>`).join('');
     if (prevVal && roster.some((e) => e.id === prevVal)) sel.value = prevVal;
+    if (!$('hsInInput').value) $('hsInInput').value = getCompanyConfig().defaultInTime || '10.00 AM';
     if (!$('hsOutInput').value) $('hsOutInput').value = getCompanyConfig().defaultOutTime || '6.00 PM';
 
     const dayMap = state.records[currentCompany]?.[currentDate] || {};
@@ -4820,7 +4830,7 @@ const COMPANIES = {
     if (!empId) return;
     const status = $('hsStatusSelect').value || 'support';
     const rawDetail = $('hsDetailInput').value.trim();
-    const inTime = $('hsInInput').value.trim();
+    const inTime = $('hsInInput').value.trim() || getCompanyConfig().defaultInTime || '10.00 AM';
     const outTime = $('hsOutInput').value.trim() || getCompanyConfig().defaultOutTime || '6.00 PM';
     const rawRem = $('hsRemarksInput').value.trim();
     const remarks = rawRem
@@ -4842,7 +4852,7 @@ const COMPANIES = {
 
     const emp = getRoster().find((x) => x.id === empId);
     $('hsDetailInput').value = '';
-    $('hsInInput').value = '';
+    $('hsInInput').value = getCompanyConfig().defaultInTime || '10.00 AM';
     $('hsRemarksInput').value = '';
     $('hsEmpSelect').value = '';
     showToast(prefs.lang === 'bn'
@@ -5118,7 +5128,7 @@ const COMPANIES = {
         result[emp.id] = {
           status: carryStatus,
           detail: carryStatus ? (prev.detail || '') : '',
-          inTime: '',
+          inTime: cfg.defaultInTime || '10.00 AM',
           outTime: prev.outTime || cfg.defaultOutTime,
           remarks: carryRemarks
         };
@@ -5127,7 +5137,7 @@ const COMPANIES = {
         result[emp.id] = {
           status: carryStatus,
           detail: carryStatus ? (emp.defaultDetail || '') : '',
-          inTime: '',
+          inTime: cfg.defaultInTime || '10.00 AM',
           outTime: cfg.defaultOutTime,
           remarks: emp.defaultRemarks || ''
         };
@@ -5145,10 +5155,11 @@ const COMPANIES = {
     }
     // Ensure newly added employees also have a record object
     const dayMap = companyRecs[currentDate];
+    const defaultIn = isHol ? '' : (getCompanyConfig().defaultInTime || '10.00 AM');
     const defaultOut = getCompanyConfig().defaultOutTime;
     for (const emp of getRoster()) {
       if (!dayMap[emp.id]) {
-        dayMap[emp.id] = { status: '', detail: '', inTime: '', outTime: defaultOut, remarks: '' };
+        dayMap[emp.id] = { status: '', detail: '', inTime: defaultIn, outTime: defaultOut, remarks: '' };
       }
     }
     return dayMap;
@@ -5400,7 +5411,7 @@ const COMPANIES = {
                      class="cell-input input-time"
                      data-field="inTime"
                      value="${escapeHtml(rec.inTime || '')}"
-                     placeholder="10.30 AM"
+                     placeholder="10.00 AM"
                      ${isLockedRow ? 'disabled' : ''} />
               <button type="button" class="tp-clock-btn" data-action="pick-time" data-tp-field="inTime" title="${escapeHtml(t('tp.openPickerTitle'))}" aria-label="${escapeHtml(t('tp.pickIn'))}" ${isLockedRow ? 'disabled' : ''}>&#128339;</button>
             </div>
@@ -5537,9 +5548,10 @@ const COMPANIES = {
 
     if (prevDate) {
       const prevMap = state.records[currentCompany][prevDate];
+      const defIn = cfg.defaultInTime || '10.00 AM';
       for (const emp of getRoster()) {
         if (prevMap[emp.id]) {
-          dayMap[emp.id] = { ...prevMap[emp.id], inTime: '' };
+          dayMap[emp.id] = { ...prevMap[emp.id], inTime: defIn };
         }
       }
       upsertAttendanceRows(currentCompany, currentDate, getRoster().map((e) => ({ empId: e.id, rec: dayMap[e.id] })));
@@ -5547,11 +5559,12 @@ const COMPANIES = {
       showToast(t('toasts.copiedPrev', { date: prevDate }));
     } else {
       // Fall back to default baseline pattern from the 23-12-2026 Excel sheet
+      const defIn = cfg.defaultInTime || '10.00 AM';
       for (const emp of getRoster()) {
         dayMap[emp.id] = {
           status: emp.defaultStatus || '',
           detail: emp.defaultDetail || '',
-          inTime: '',
+          inTime: defIn,
           outTime: cfg.defaultOutTime,
           remarks: emp.defaultRemarks || ''
         };
@@ -5680,7 +5693,7 @@ const COMPANIES = {
       ensureDayRecord()[newId] = {
         status: '',
         detail: '',
-        inTime: '',
+        inTime: getDateHolidayInfo(currentCompany, currentDate).isHoliday ? '' : (getCompanyConfig().defaultInTime || '10.00 AM'),
         outTime: getCompanyConfig().defaultOutTime,
         remarks: ''
       };
@@ -10200,12 +10213,33 @@ const COMPANIES = {
     $('btnAuthLangEn').classList.toggle('active', prefs.lang === 'en');
     $('btnAuthLangBn').classList.toggle('active', prefs.lang === 'bn');
 
+    // Remember Me preference (stores ONLY email & session-persistence flag — NEVER password!)
+    const REMEMBER_KEY = 'flora_remember_me_v1';
+    const REMEMBER_EMAIL_KEY = 'flora_remember_email_v1';
+    const getRememberFlag = () => {
+      try { return localStorage.getItem(REMEMBER_KEY) !== '0'; } catch { return true; }
+    };
+    const restoreRememberedForm = () => {
+      const rem = getRememberFlag();
+      const cb = $('authRemember');
+      if (cb) cb.checked = rem;
+      const emailEl = $('authEmail');
+      if (emailEl && rem) {
+        try {
+          const saved = localStorage.getItem(REMEMBER_EMAIL_KEY) || '';
+          if (saved && !emailEl.value) emailEl.value = saved;
+        } catch {}
+      }
+    };
+    restoreRememberedForm();
+
     // Sign out button
     $('btnLogout').addEventListener('click', async () => {
       if (sb) await sb.auth.signOut();
       currentAdmin = null;
       state = createEmptyState();
-      showAuthOverlay('Signed out successfully.', 'info');
+      restoreRememberedForm();
+      showAuthOverlay(prefs.lang === 'bn' ? 'সফলভাবে লগআউট হয়েছে।' : 'Signed out successfully.', 'info');
     });
 
     // Sign in form submit
@@ -10218,8 +10252,14 @@ const COMPANIES = {
       const btn = $('btnAuthSubmit');
       const email = $('authEmail').value.trim();
       const password = $('authPassword').value;
+      const remember = !!$('authRemember')?.checked;
+      try {
+        localStorage.setItem(REMEMBER_KEY, remember ? '1' : '0');
+        if (remember) localStorage.setItem(REMEMBER_EMAIL_KEY, email);
+        else localStorage.removeItem(REMEMBER_EMAIL_KEY);
+      } catch {}
       btn.disabled = true;
-      btn.textContent = 'Signing in...';
+      btn.textContent = prefs.lang === 'bn' ? 'লগইন হচ্ছে...' : 'Signing in...';
       try {
         const { data, error } = await sb.auth.signInWithPassword({ email, password });
         if (error) throw error;
@@ -10229,7 +10269,7 @@ const COMPANIES = {
         showAuthOverlay(err.message || 'Sign in failed. Check email & password.', 'error');
       } finally {
         btn.disabled = false;
-        btn.innerHTML = '&#128274; Sign In to Dashboard';
+        btn.innerHTML = prefs.lang === 'bn' ? '&#128274; ড্যাশবোর্ডে প্রবেশ করুন' : '&#128274; Sign In to Dashboard';
       }
     });
 
@@ -10249,8 +10289,36 @@ const COMPANIES = {
       return;
     }
 
+    // Adaptive auth storage: Remember Me ON -> localStorage (stays logged in across restarts); OFF -> sessionStorage (cleared when browser closes)
+    const authStorage = {
+      getItem: (key) => {
+        try {
+          const val = localStorage.getItem(key);
+          if (val !== null) return val;
+          return sessionStorage.getItem(key);
+        } catch { return null; }
+      },
+      setItem: (key, value) => {
+        try {
+          if (getRememberFlag()) {
+            localStorage.setItem(key, value);
+            sessionStorage.removeItem(key);
+          } else {
+            sessionStorage.setItem(key, value);
+            localStorage.removeItem(key);
+          }
+        } catch {}
+      },
+      removeItem: (key) => {
+        try {
+          localStorage.removeItem(key);
+          sessionStorage.removeItem(key);
+        } catch {}
+      }
+    };
+
     sb = window.supabase.createClient(window.SUPABASE_CONFIG.url, window.SUPABASE_CONFIG.anonKey, {
-      auth: { persistSession: true, autoRefreshToken: true }
+      auth: { persistSession: true, autoRefreshToken: true, storage: authStorage }
     });
 
     (async () => {
